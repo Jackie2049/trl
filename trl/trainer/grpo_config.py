@@ -788,6 +788,15 @@ class GRPOConfig(_BaseConfig):
             "scaling by the standard deviation introduces a question-level difficulty bias."
         },
     )
+    bypass_mode: bool = field(
+        default=False,
+        metadata={
+            "help": "If True, skip computing old_per_token_logps and use per_token_logps.detach() "
+            "instead. Saves one forward pass per training step but disables importance sampling "
+            "correction. When num_iterations=1 and steps_per_generation=1, this is always safe. "
+            "Default is False (current heuristic behavior)."
+        },
+    )
     loss_type: str = field(
         default="dapo",
         metadata={
