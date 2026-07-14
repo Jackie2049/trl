@@ -791,8 +791,8 @@ class GRPOConfig(_BaseConfig):
     loss_type: str = field(
         default="dapo",
         metadata={
-            "help": "Specifies the loss formulation to use. Supported values are 'grpo', 'dapo', 'bnpo', and "
-            "'dr_grpo'. "
+            "help": "Specifies the loss formulation to use. Supported values are 'grpo', 'dapo', 'bnpo', "
+            "'dr_grpo', 'up', 'cispo', 'sapo', 'luspo', and 'vespo'. "
             "'grpo': Aggregates token-level losses by normalizing over sequence length. Not recommended due to length "
             "bias—this approach tends to prefer shorter completions with positive advantages and longer ones with "
             "negative advantages. "
@@ -820,7 +820,11 @@ class GRPOConfig(_BaseConfig):
             "paper](https://huggingface.co/papers/2602.05261)."
             "'vespo': Variational Sequence-Level Soft Policy Optimization. Replaces hard clipping with a smooth, "
             "asymmetric Gamma weighting function applied directly to sequence-level importance weights. Introduced in "
-            "the [VESPO paper](https://huggingface.co/papers/2602.10693)."
+            "the [VESPO paper](https://huggingface.co/papers/2602.10693). "
+            "'up': Unbounded Positive (UP) asymmetric policy optimization. For positive advantages, uses a "
+            "self-anchored importance ratio (no upper clip) to encourage exploration. For non-positive advantages, "
+            "uses standard GRPO clipping for stability. Token-level losses are aggregated with DAPO-style "
+            "normalization. Introduced in the [UP-GRPO paper](https://huggingface.co/papers/2607.06987)."
         },
     )
     mask_truncated_completions: bool = field(

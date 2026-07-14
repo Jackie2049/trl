@@ -2963,6 +2963,17 @@ class GRPOTrainer(_BaseTrainer):
             temperatures = torch.where(advantages > 0, self.args.sapo_temperature_pos, self.args.sapo_temperature_neg)
             soft_coef_1 = torch.sigmoid(temperatures * (coef_1 - 1)) * 4 / temperatures
             per_token_loss = -soft_coef_1 * advantages
+        elif self.loss_type == "up":
+            # UP-GRPO: Unbounded Positive asymmetric policy optimization (arXiv:2607.06987)
+            # For Â>0: self-anchored ratio r̃ = exp(logπ - sg(logπ)), no upper clip → pure REINFORCE
+            # For Â≤0: standard importance weight with GRPO clip for stability
+            self_anchored_ratio = torch.exp(per_token_logps - per_token_logps.detach())
+            clipped_ratio = torch.clamp(coef_1, 1 - self.epsilon_low, 1 + self.epsilon_high)
+            per_token_loss = -torch.where(
+                advantages > 0,
+                self_anchored_ratio * advantages,  # Â>0: no clip, exploration-friendly
+                torch.min(coef_1 * advantages, clipped_ratio * advantages),  # Â≤0: standard clip
+            )
         elif self.loss_type == "vespo":
             phi_seq = self.get_gamma_weights(
                 advantages=advantages,
@@ -3006,7 +3017,7 @@ class GRPOTrainer(_BaseTrainer):
             normalizer = self.current_gradient_accumulation_steps if mode == "train" else 1.0  # no accum in eval
             policy_loss = loss.detach()
             loss = loss / normalizer
-        elif self.loss_type in ["cispo", "dapo", "vespo"]:
+        elif self.loss_type in ["cispo", "dapo", "vespo", "up"]:
             normalizer = inputs["num_items_in_batch"] / self.accelerator.num_processes
             loss = (per_token_loss * mask).sum() / normalizer
             policy_loss = loss.detach()
@@ -3031,7 +3042,7 @@ class GRPOTrainer(_BaseTrainer):
             # it accumulates to H over the optimizer step for every loss type and matches world_entropy below.
             # The only wrinkle is the normalizer: most loss types divide by the gradient accumulation step
             # count, but cispo/dapo/vespo divide by a global token count.
-            if self.loss_type in ["cispo", "dapo", "vespo"]:
+            if self.loss_type in ["cispo", "dapo", "vespo", "up"]:
                 # normalizer is a global token count, so summing the entropies (instead of averaging them
                 # again) makes the term accumulate over the optimizer step to the global mean per-token
                 # entropy, like the other loss types.
@@ -3129,6 +3140,18 @@ class GRPOTrainer(_BaseTrainer):
             cispo_clip_ratio = masked_batch_mean(is_cispo_clipped.float())
             gathered_cispo_clip_ratio = self.accelerator.gather(cispo_clip_ratio)
             self._metrics[mode]["cispo_clip_ratio"].append(gathered_cispo_clip_ratio.nanmean().item())
+        elif self.loss_type == "up":
+            # UP-GRPO: track negative-side clip ratio (standard GRPO clip for Â≤0)
+            # Positive side is unbounded (self-anchored ratio), so only clip Â≤0 tokens
+            is_neg_clipped = (coef_1 < 1 - self.epsilon_low) & (advantages <= 0)
+            neg_clip = masked_batch_mean(is_neg_clipped.float())
+            gathered_neg_clip = self.accelerator.gather(neg_clip)
+            self._metrics[mode]["clip_ratio/neg_low_mean"].append(gathered_neg_clip.nanmean().item())
+            # Track self-anchored ratio mean for Â>0 tokens (no clip, pure REINFORCE)
+            pos_mask = (advantages > 0).float() * mask
+            pos_ratio = masked_batch_mean(self_anchored_ratio)
+            gathered_pos_ratio = self.accelerator.gather(pos_ratio)
+            self._metrics[mode]["up/self_anchored_ratio_mean"].append(gathered_pos_ratio.nanmean().item())
         elif self.loss_type == "vespo":
             gathered_phi_seq = self.accelerator.gather(phi_seq)
             self._metrics[mode]["vespo/phi_seq_mean"].append(gathered_phi_seq.nanmean().item())
