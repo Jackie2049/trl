@@ -706,6 +706,12 @@ class GRPOTrainer(_BaseTrainer):
         # Training arguments
         self.max_completion_length = args.max_completion_length  # = |o_i| in the GRPO paper
         self.num_generations = args.num_generations  # = G in the GRPO paper
+        if self.num_generations == 1:
+            logger.warning(
+                "num_generations=1 degenerates GRPO to REINFORCE with zero advantage "
+                "(group mean = reward, group std = 0). Set num_generations >= 2 "
+                "for proper GRPO group normalization."
+            )
         self.max_tool_calling_iterations = args.max_tool_calling_iterations or sys.maxsize
         self.num_generations_eval = args.num_generations_eval or self.num_generations
         self.chat_template_kwargs = args.chat_template_kwargs or {}
