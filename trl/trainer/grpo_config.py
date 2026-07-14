@@ -788,6 +788,15 @@ class GRPOConfig(_BaseConfig):
             "scaling by the standard deviation introduces a question-level difficulty bias."
         },
     )
+    top_n_sigma: float = field(
+        default=0.0,
+        metadata={
+            "help": (
+                "Clip advantages to [mean - n*std, mean + n*std] after computation. "
+                "Set to 0 to disable (default). Recommended: 3.0 for noisy rewards."
+            )
+        },
+    )
     loss_type: str = field(
         default="dapo",
         metadata={
