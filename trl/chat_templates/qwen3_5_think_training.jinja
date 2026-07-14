@@ -103,6 +103,10 @@
             {%- if '<think>' in content and '</think>' in content %}
                 {%- set reasoning_content = content.split('</think>')[0].rstrip('\n').split('<think>')[-1].lstrip('\n') %}
                 {%- set content = content.split('</think>')[-1].lstrip('\n') %}
+            {%- elif '</think>' in content %}
+                {#- <think> was from generation prompt; </think> in content closes it #}
+                {%- set reasoning_content = content.split('</think>')[0].lstrip('\n') %}
+                {%- set content = content.split('</think>')[-1].lstrip('\n') %}
             {%- endif %}
         {%- endif %}
         {%- set reasoning_content = reasoning_content|trim %}
