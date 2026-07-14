@@ -1937,10 +1937,49 @@ class GRPOTrainer(_BaseTrainer):
                         (existing or []) + new for existing, new in zip(merged_images, tool_images, strict=True)
                     ]
             loop_images = [merged_images[i] for i in idxs_with_tool] if merged_images else None
+
+            # For Qwen-style VLMs, pixel_values is a flat [total_patches, C] tensor indexed by
+            # image-patch, not by batch sample. Plain [v[i] for i in idxs_with_tool] would grab
+            # one PATCH row per sample (wrong) instead of all patches per sample. Compute per-sample
+            # spans from image_grid_thw x merge_size^2 for correct slicing.
+            _img_cnt = [len(imgs) if imgs else 0 for imgs in images] if images else []
+            _has_grid = (
+                _img_cnt
+                and "pixel_values" in multimodal_fields
+                and "image_grid_thw" in multimodal_fields
+                and isinstance(multimodal_fields["pixel_values"], torch.Tensor)
+            )
+            if _has_grid:
+                _thw = multimodal_fields["image_grid_thw"]
+                _ms = getattr(self.processing_class.image_processor, "merge_size", 2)
+                _ppi = (_thw[:, 0] * _thw[:, 1] * _ms ** 2).tolist()  # patches per image
+                _img_off = 0
+                _sample_spans = []  # (p_start, p_end, t_start, t_end) per batch sample
+                for n in _img_cnt:
+                    p_start = sum(_ppi[:_img_off])
+                    p_end = sum(_ppi[:_img_off + n])
+                    _sample_spans.append((p_start, p_end, _img_off, _img_off + n))
+                    _img_off += n
             if multimodal_fields:
                 loop_multimodal_fields = {}
                 for k, v in multimodal_fields.items():
-                    selected = [v[i] for i in idxs_with_tool]
+                    if _has_grid and k == "pixel_values":
+                        # Image-patch-indexed: gather patches by sample span
+                        _slices = []
+                        for src in idxs_with_tool:
+                            p_start, p_end, _, _ = _sample_spans[src]
+                            _slices.append(v[p_start:p_end])
+                        selected = [torch.cat(_slices, dim=0)] if _slices else [v.new_zeros(0, v.size(1))]
+                    elif _has_grid and k in ("image_grid_thw", "pixel_attention_mask"):
+                        # Image-indexed: gather entries by sample span
+                        _slices = []
+                        for src in idxs_with_tool:
+                            _, _, t_start, t_end = _sample_spans[src]
+                            _slices.append(v[t_start:t_end])
+                        selected = [torch.cat(_slices, dim=0)] if _slices else [v.new_zeros(0, *v.shape[1:])]
+                    else:
+                        # Batch-indexed fields (token_type_ids, mm_token_type_ids, etc.)
+                        selected = [v[i] for i in idxs_with_tool]
                     # Per-token fields (e.g. token_type_ids) need zero-padding to match extended prompt length
                     if isinstance(selected[0], list):
                         selected = [
